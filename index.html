@@ -271,6 +271,13 @@ button{cursor:pointer;border:none;transition:all .15s;-webkit-appearance:none}
 .cmp-trend th:first-child,.cmp-trend td:first-child{text-align:left;white-space:nowrap;padding-right:8px}
 .cmp-trend td{text-align:center;padding:7px 2px;border-radius:6px}
 .cmp-trend tr.tot td{font-weight:700}
+.cmp-trend [onclick]{cursor:pointer}
+.cmp-trend td[onclick]:active{outline:1.5px solid var(--purple)}
+.dr-sheet{max-height:85vh;overflow-y:auto;overscroll-behavior:contain}
+.dr-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13.5px;cursor:pointer}
+.dr-row span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-row small{color:var(--muted)}
+.dr-flat{cursor:default}
 .view-hidden{display:none !important}
 
 /* ── DEMO BANNER ── */
@@ -2100,6 +2107,41 @@ function cmpTxList(items,label){
   const more=sorted.length>40?`<div class="cmp-tx-i"><span>+${sorted.length-40} more</span></div>`:'';
   return `<div class="cmp-tx-h">${label}</div>${shown}${more}`;
 }
+// ── DRILL-DOWN ──
+let drCat=null,drKey=null;
+function drOpen(cat,key){drCat=cat||null;drKey=key;drRender();document.getElementById('dr-modal').style.display='flex';document.querySelector('.dr-sheet').scrollTop=0;}
+function drClose(){document.getElementById('dr-modal').style.display='none';}
+function drRender(){
+  const [y,m]=drKey.split('-').map(Number),prevKey=cmpKey(new Date(y,m-2,1));
+  const maxDay=drKey===cmpShift(0)?new Date().getDate():0;
+  const cur=cmpAgg(drKey,0),prev=cmpAgg(prevKey,maxDay);
+  const cat=id=>CATS.find(c=>c.id===id)||{id,label:id,icon:'📦',weight:1};
+  const items=drCat?(cur.items[drCat]||[]):[];
+  const total=drCat?(cur.by[drCat]||0):cur.total,before=drCat?(prev.by[drCat]||0):prev.total;
+  const good=drCat&&cat(drCat).weight<0;
+  let h=`<div class="cmp-lbl">${drCat?cat(drCat).icon+' '+cat(drCat).label:'All spend'} · ${cmpLabel(drKey)}${maxDay?' (so far)':''}</div>
+    <div class="cmp-big">${cmpFmt(total)}</div>
+    <div class="cmp-delta ${cmpTone(total-before,good)}" style="text-align:left">${cmpDeltaTxt(total,before)} <span style="color:var(--muted);font-weight:400">vs ${cmpLabel(prevKey)}${maxDay?' to day '+maxDay:''}</span></div>`;
+  if(!drCat){
+    const ids=Object.keys(cur.by).sort((a,b)=>cur.by[b]-cur.by[a]);
+    h+=`<div class="cmp-tx-h" style="margin-top:16px">By category · tap to open</div>`;
+    h+=ids.map(id=>`<div class="dr-row" onclick="drOpen('${id}','${drKey}')"><span>${cat(id).icon} ${cat(id).label}${cat(id).weight<0?' <small>not in total</small>':''}</span><b>${cmpFmt(cur.by[id])} ›</b></div>`).join('')||'<div class="dr-row dr-flat"><span>Nothing logged</span></div>';
+  }else{
+    const group=list=>{const g={};list.forEach(e=>{const n=(e.note||'').trim(),k=n.toLowerCase();(g[k]=g[k]||{name:n||'No note',sum:0,n:0}).sum+=e.amount;g[k].n++;});return g;};
+    const now=group(items),old=group(prev.items[drCat]||[]);
+    const names=Object.keys(now).sort((a,b)=>now[b].sum-now[a].sum);
+    if(names.length){
+      h+=`<div class="cmp-tx-h" style="margin-top:16px">On what</div>`;
+      h+=names.map(k=>{const x=now[k],o=old[k];
+        const tag=!k?'':!o?' · new':x.sum>o.sum?' · up '+cmpFmt(x.sum-o.sum):'';
+        return `<div class="dr-row dr-flat"><span>${cmpEsc(x.name)} <small>×${x.n}${tag}</small></span><b>${cmpFmt(x.sum)}</b></div>`;}).join('');
+      h+=`<div class="cmp-tx-h" style="margin-top:16px">Every entry · tap to edit or add a note</div>`;
+      h+=[...items].sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)).map(e=>`<div class="dr-row" onclick="openEditModal('${cmpEsc(e.id)}')"><span><small>${new Date(e.timestamp).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}</small> ${cmpEsc(e.note||'No note')}</span><b>${cmpFmt(e.amount)}</b></div>`).join('');
+    }else h+=`<div class="dr-row dr-flat" style="margin-top:12px"><span>Nothing logged</span></div>`;
+  }
+  document.getElementById('dr-body').innerHTML=h;
+}
+
 function renderCompare(){
   const ctl=document.getElementById('cmp-controls'),body=document.getElementById('cmp-body');
   if(!ctl||!body||!data)return;
@@ -2160,14 +2202,14 @@ function renderCompare(){
   const aggs=keys.map(k=>cmpAgg(k,0));
   const catIds=CATS.map(c=>c.id).filter(id=>aggs.some(g=>g.by[id]));
   if(catIds.length){
-    html+=`<div class="cmp-sec">Pattern · last 6 months</div><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Darker = more spent in that category. ${cmpLabel(curKey)} is month-to-date.</div>
-    <div class="cmp-trend-wrap"><table class="cmp-trend"><thead><tr><th></th>${keys.map(k=>`<th>${new Date(+k.slice(0,4),+k.slice(5)-1,1).toLocaleDateString('en-IN',{month:'short'})}${k===curKey?'*':''}</th>`).join('')}</tr></thead><tbody>`;
+    html+=`<div class="cmp-sec">Pattern · last 6 months</div><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Darker = more spent in that category. Tap any box to see what's inside. ${cmpLabel(curKey)} is month-to-date.</div>
+    <div class="cmp-trend-wrap"><table class="cmp-trend"><thead><tr><th></th>${keys.map(k=>`<th onclick="drOpen('','${k}')">${new Date(+k.slice(0,4),+k.slice(5)-1,1).toLocaleDateString('en-IN',{month:'short'})}${k===curKey?'*':''}</th>`).join('')}</tr></thead><tbody>`;
     catIds.forEach(id=>{
       const c=CATS.find(x=>x.id===id);
       const vals=aggs.map(g=>g.by[id]||0),mx=Math.max(...vals,1);
-      html+=`<tr><td>${c.icon} ${c.label}</td>${vals.map(v=>`<td style="background:rgba(167,139,250,${v?(0.1+0.5*v/mx).toFixed(2):0})">${cmpCompact(v)}</td>`).join('')}</tr>`;
+      html+=`<tr><td>${c.icon} ${c.label}</td>${vals.map((v,i)=>`<td onclick="drOpen('${id}','${keys[i]}')" style="background:rgba(167,139,250,${v?(0.1+0.5*v/mx).toFixed(2):0})">${cmpCompact(v)}</td>`).join('')}</tr>`;
     });
-    html+=`<tr class="tot"><td>Total</td>${aggs.map(g=>`<td>${cmpCompact(g.total)}</td>`).join('')}</tr></tbody></table></div>`;
+    html+=`<tr class="tot"><td>Total</td>${aggs.map((g,i)=>`<td onclick="drOpen('','${keys[i]}')">${cmpCompact(g.total)}</td>`).join('')}</tr></tbody></table></div>`;
   }
   body.innerHTML=html;
 }
@@ -3140,6 +3182,7 @@ function saveEdit(){
   const note=document.getElementById('edit-note').value.trim();
   data.entries=data.entries.map(e=>e.id===id?{...e,amount,category:editSelectedCat,note}:e);
   save();closeEditModal();render();
+  if(document.getElementById('dr-modal').style.display!=='none'){renderCompare();drRender();}
   showToast('Entry updated','#6ee7b7');haptic(10);
 }
 
@@ -3387,6 +3430,15 @@ window.addEventListener('resize',()=>{
   </div>
 </div>
 
+
+<!-- Drill-down Sheet (stays above the edit modal in the DOM so edit opens on top) -->
+<div id="dr-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)drClose()">
+  <div class="modal-sheet dr-sheet">
+    <div class="modal-handle"></div>
+    <div id="dr-body"></div>
+    <button onclick="drClose()" style="width:100%;background:none;color:var(--muted);border:none;padding:14px;font-size:14px;cursor:pointer">Close</button>
+  </div>
+</div>
 
 <!-- Edit Entry Modal -->
 <div id="edit-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)closeEditModal()">
