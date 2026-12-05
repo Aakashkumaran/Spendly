@@ -166,12 +166,15 @@ button{cursor:pointer;border:none;transition:all .15s;-webkit-appearance:none}
 .level-up-card{max-width:340px;width:100%;text-align:center;padding:32px 24px;border-radius:var(--radius-lg);border:2px solid;animation:levelUp .5s cubic-bezier(.34,1.26,.64,1) forwards}
 /* Add spend modal */
 .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100;display:flex;align-items:flex-end;backdrop-filter:blur(4px)}
-.modal-sheet{width:100%;max-width:480px;margin:0 auto;background:#111118;border-radius:24px 24px 0 0;border:1.5px solid var(--border);padding:24px 20px calc(env(safe-area-inset-bottom,0px) + 40px);animation:slideUp .35s cubic-bezier(.34,1.2,.64,1) forwards}
+.modal-sheet{max-height:92vh;overflow-y:auto;width:100%;max-width:480px;margin:0 auto;background:#111118;border-radius:24px 24px 0 0;border:1.5px solid var(--border);padding:24px 20px calc(env(safe-area-inset-bottom,0px) + 40px);animation:slideUp .35s cubic-bezier(.34,1.2,.64,1) forwards}
 .modal-handle{width:36px;height:4px;background:var(--faint);border-radius:2px;margin:0 auto 20px}
 .cat-chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
 .chip{padding:8px 13px;border-radius:100px;font-size:13px;font-weight:500;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--muted);transition:all .15s;white-space:nowrap;display:flex;align-items:center;gap:5px}
 .chip.selected{border-color:var(--purple);background:var(--purple-dim);color:var(--purple)}
 .chip:active{transform:scale(.96)}
+.chip-new{border-style:dashed;color:var(--purple)}
+.nc-row{display:flex;justify-content:space-between;align-items:center;padding:10px 2px;border-top:1px solid var(--border);font-size:14px}
+.nc-row button{background:none;border:none;color:var(--red);font-size:13px;cursor:pointer}
 /* Report modal */
 .report-overlay{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:150;overflow-y:auto}
 .report-inner{max-width:480px;margin:0 auto;padding:24px 20px 80px}
@@ -1071,6 +1074,24 @@ button:hover,
   </div>
 </div>
 
+<!-- New category modal -->
+<div id="cat-modal" class="modal-overlay" style="display:none;z-index:120" onclick="if(event.target===this)closeCatModal()">
+  <div class="modal-sheet" style="max-height:90vh;overflow-y:auto">
+    <div class="modal-handle"></div>
+    <div style="font-family:'Syne',sans-serif;font-size:18px;font-weight:700;margin-bottom:16px">New category</div>
+    <div style="display:flex;gap:8px;margin-bottom:14px">
+      <input type="text" id="nc-icon" placeholder="🎯" aria-label="Emoji" style="width:64px;flex:none;text-align:center;font-size:20px">
+      <input type="text" id="nc-name" placeholder="Name, e.g. Medical" maxlength="20" style="flex:1;min-width:0">
+    </div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">How hard should it hit your score?</div>
+    <div class="cat-chips" id="nc-weights" style="margin-bottom:6px"></div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:16px" id="nc-hint"></div>
+    <button class="btn btn-primary" style="width:100%" onclick="saveCat()">Add category</button>
+    <button onclick="closeCatModal()" style="width:100%;background:none;color:var(--muted);border:none;padding:12px;font-size:14px;margin-top:4px;cursor:pointer">Cancel</button>
+    <div id="nc-list"></div>
+  </div>
+</div>
+
 <!-- Undo bar -->
 <div id="undo-bar" class="undo-bar" style="display:none">
   <span style="font-size:13px;color:rgba(255,255,255,.7)" id="undo-text">Entry deleted</span>
@@ -1397,7 +1418,7 @@ function initApp(){
   const name=data.name?data.name.split(' ')[0]:'';
   if(name) document.getElementById('header-greeting').textContent=`Hey, ${name} 👋`;
   
-  buildCatChips();
+  syncCats();buildCatChips();
   showView('home');
   render();
   checkSundayReport();
@@ -1407,6 +1428,92 @@ function initApp(){
   checkIOSInstall();
   checkRecurringEntries();
   smsBadge();smsSync(true);
+}
+
+// ── CUSTOM CATEGORIES ────────────────────────────────────────────────────────
+const BASE_CAT_COUNT=CATS.length;
+const NC_WEIGHTS=[{w:.4,label:'Need',hint:'medical, repairs'},{w:1.0,label:'Normal',hint:'everyday stuff'},{w:1.5,label:'Want',hint:'hobbies, toys'}];
+let ncWeight=1.0,ncMode='add';
+
+// Rebuilds CATS = built-ins + the user's own (kept just before Invest / Debt pay)
+function syncCats(){
+  const own=(data&&data.customCats)||[];
+  for(let i=CATS.length-1;i>=0;i--)if(CATS[i].custom)CATS.splice(i,1);
+  CATS.splice(BASE_CAT_COUNT-2,0,...own.map(c=>({...c,custom:true})));
+}
+
+function catAddChips(cont,mode){
+  const add=document.createElement('button');
+  add.type='button';add.className='chip chip-new';add.textContent='+ New';
+  add.onclick=()=>openCatModal(mode);
+  cont.appendChild(add);
+}
+
+function openCatModal(mode){
+  ncMode=mode;ncWeight=1.0;
+  document.getElementById('nc-name').value='';
+  document.getElementById('nc-icon').value='';
+  renderNcWeights();renderNcList();
+  document.getElementById('cat-modal').style.display='flex';
+  setTimeout(()=>document.getElementById('nc-name').focus(),300);
+}
+function closeCatModal(){document.getElementById('cat-modal').style.display='none';}
+
+function renderNcWeights(){
+  const cont=document.getElementById('nc-weights');cont.innerHTML='';
+  NC_WEIGHTS.forEach(o=>{
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='chip'+(o.w===ncWeight?' selected':'');
+    btn.textContent=`${o.label} ×${o.w}`;
+    btn.onclick=()=>{ncWeight=o.w;renderNcWeights();};
+    cont.appendChild(btn);
+  });
+  document.getElementById('nc-hint').textContent='e.g. '+NC_WEIGHTS.find(o=>o.w===ncWeight).hint;
+}
+
+function renderNcList(){
+  const cont=document.getElementById('nc-list');cont.innerHTML='';
+  CATS.filter(c=>c.custom).forEach(c=>{
+    const row=document.createElement('div');row.className='nc-row';
+    row.innerHTML=`<span>${c.icon} ${c.label} <span style="color:var(--muted)">×${c.weight}</span></span>`;
+    const del=document.createElement('button');
+    del.type='button';del.textContent='Remove';
+    del.onclick=()=>removeCat(c.id);
+    row.appendChild(del);cont.appendChild(row);
+  });
+}
+
+function pickCat(id){
+  if(ncMode==='edit'){editSelectedCat=id;buildEditChips();}
+  else{selectedCat=id;buildCatChips();}
+}
+
+function saveCat(){
+  // names go into innerHTML all over the app, so strip markup characters
+  const label=document.getElementById('nc-name').value.replace(/[<>&"'`\\]/g,'').trim().slice(0,20);
+  const icon=Array.from(new Intl.Segmenter().segment(document.getElementById('nc-icon').value.replace(/[<>&"'`\\\s]/g,'')),x=>x.segment)[0]||'🏷️';
+  if(!label){showToast('Give it a name','#f87171');return;}
+  if(CATS.some(c=>c.label.toLowerCase()===label.toLowerCase())){showToast('That category already exists','#f87171');return;}
+  const cat={id:'c_'+crypto.randomUUID().slice(0,8),label,icon,weight:ncWeight};
+  data.customCats=[...(data.customCats||[]),cat];
+  save();syncCats();pickCat(cat.id);closeCatModal();render();
+  showToast(`${icon} ${label} added`,'#6ee7b7');haptic(10);
+}
+
+function removeCat(id){
+  const c=CATS.find(x=>x.id===id);if(!c)return;
+  const used=data.entries.filter(e=>e.category===id).length;
+  const rec=(data.recurring||[]).filter(r=>r.category===id).length;
+  if(!confirm(`Remove ${c.label}?`+(used||rec?` Its ${used} entries${rec?` and ${rec} recurring`:''} move to Misc.`:'')))return;
+  data.entries.forEach(e=>{if(e.category===id)e.category='misc';});
+  (data.recurring||[]).forEach(r=>{if(r.category===id)r.category='misc';});
+  Object.keys(data.smsRules||{}).forEach(k=>{if(data.smsRules[k]===id)delete data.smsRules[k];});
+  data.customCats=data.customCats.filter(x=>x.id!==id);
+  if(selectedCat===id)selectedCat='misc';
+  if(editSelectedCat===id)editSelectedCat='misc';
+  save();syncCats();buildCatChips();
+  if(ncMode==='edit')buildEditChips();
+  renderNcList();render();
 }
 
 function buildCatChips(){
@@ -1419,11 +1526,12 @@ function buildCatChips(){
     btn.dataset.id=c.id;
     btn.onclick=()=>{
       selectedCat=c.id;
-      document.querySelectorAll('.chip').forEach(x=>x.classList.remove('selected'));
+      cont.querySelectorAll('.chip').forEach(x=>x.classList.remove('selected'));
       btn.classList.add('selected');
     };
     cont.appendChild(btn);
   });
+  catAddChips(cont,'add');
 }
 
 // ── RENDER ───────────────────────────────────────────────────────────────────
@@ -1432,6 +1540,7 @@ let animScoreFrame=null;
 
 function render(){
   if(!data)return;
+  syncCats();
   const score=smoothedScore(data.entries,data.monthly_income);
   const level=getLevel(score);
   
@@ -2998,14 +3107,7 @@ function checkRecurringEntries(){
 
 let editSelectedCat = 'food';
 
-function openEditModal(id){
-  const entry=data.entries.find(e=>e.id===id);
-  if(!entry)return;
-  document.getElementById('edit-entry-id').value=id;
-  document.getElementById('edit-amount').value=entry.amount;
-  document.getElementById('edit-note').value=entry.note||'';
-  editSelectedCat=entry.category;
-  // Build chips
+function buildEditChips(){
   const cont=document.getElementById('edit-cat-chips');cont.innerHTML='';
   CATS.forEach(c=>{
     const btn=document.createElement('button');
@@ -3014,6 +3116,17 @@ function openEditModal(id){
     btn.onclick=()=>{editSelectedCat=c.id;cont.querySelectorAll('.chip').forEach(x=>x.classList.remove('selected'));btn.classList.add('selected');};
     cont.appendChild(btn);
   });
+  catAddChips(cont,'edit');
+}
+
+function openEditModal(id){
+  const entry=data.entries.find(e=>e.id===id);
+  if(!entry)return;
+  document.getElementById('edit-entry-id').value=id;
+  document.getElementById('edit-amount').value=entry.amount;
+  document.getElementById('edit-note').value=entry.note||'';
+  editSelectedCat=entry.category;
+  buildEditChips();
   document.getElementById('edit-modal').style.display='flex';
   setTimeout(()=>document.getElementById('edit-amount').focus(),300);
 }
